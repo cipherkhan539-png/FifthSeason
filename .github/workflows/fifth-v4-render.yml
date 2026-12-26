@@ -1,0 +1,69 @@
+name: fifth-v4-render
+on: [push, workflow_dispatch]
+permissions: {contents: write}
+jobs:
+  chunk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - {i: 0, s: 0, e: 123}
+          - {i: 1, s: 124, e: 247}
+          - {i: 2, s: 248, e: 371}
+          - {i: 3, s: 372, e: 495}
+          - {i: 4, s: 496, e: 619}
+          - {i: 5, s: 620, e: 742}
+          - {i: 6, s: 743, e: 865}
+          - {i: 7, s: 866, e: 988}
+          - {i: 8, s: 989, e: 1111}
+          - {i: 9, s: 1112, e: 1234}
+          - {i: 10, s: 1235, e: 1357}
+          - {i: 11, s: 1358, e: 1480}
+          - {i: 12, s: 1481, e: 1603}
+          - {i: 13, s: 1604, e: 1726}
+          - {i: 14, s: 1727, e: 1849}
+          - {i: 15, s: 1850, e: 1972}
+          - {i: 16, s: 1973, e: 2095}
+          - {i: 17, s: 2096, e: 2218}
+          - {i: 18, s: 2219, e: 2341}
+          - {i: 19, s: 2342, e: 2464}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o fifth-v4-render.zip
+      - run: |
+          find animated-shorts-kit/code/public -name '*.b64' | while read f; do base64 -d "$f" > "${f%.b64}"; done
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libnss3 libgbm1 libasound2t64 fontconfig fonts-liberation || sudo apt-get install -y -qq ffmpeg libnss3 libgbm1 libasound2 fontconfig
+      - working-directory: animated-shorts-kit/code
+        run: npm install --no-audit --no-fund
+      - working-directory: animated-shorts-kit/code
+        env: {VIDEO: 08_fifth}
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts Video out/chunk-${{ matrix.i }}.mp4 --frames=${{ matrix.s }}-${{ matrix.e }} --concurrency=2 --gl=swangle --codec=h264 --crf=18 --image-format=jpeg --jpeg-quality=92 --timeout=240000 --log=error
+          ffprobe -v error -show_entries stream=width,height,nb_frames -of csv=p=0 out/chunk-${{ matrix.i }}.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: 'chunk-${{ matrix.i }}', path: 'animated-shorts-kit/code/out/chunk-${{ matrix.i }}.mp4', retention-days: 7}
+  stitch:
+    needs: chunk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: chunk-*, path: chunks, merge-multiple: true}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          for i in $(seq 0 19); do echo "file '$PWD/chunks/chunk-$i.mp4'"; done > concat.txt
+          ffmpeg -y -v error -f concat -safe 0 -i concat.txt -c copy fifth-season-HD.mp4
+          ffprobe -v error -show_entries stream=width,height,codec_type,r_frame_rate,nb_frames -show_entries format=duration,size -of default=noprint_wrappers=1 fifth-season-HD.mp4
+          gh release create "fifth-v4-${{ github.run_number }}" fifth-season-HD.mp4 --title "Fifth Season HD v4" --notes "1080x1920 captions off"
+      - uses: actions/upload-artifact@v4
+        with: {name: final-HD, path: fifth-season-HD.mp4, retention-days: 7}
